@@ -1,0 +1,380 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Shared Hardened Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'yyi000044@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'phone', 'role', 'companyName', 'taxCode', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.role in ['customer', 'driver', 'station']
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 20))
+        && (!('companyName' in data) || (data.companyName is string && data.companyName.size() <= 160))
+        && (!('taxCode' in data) || (data.taxCode is string && data.taxCode.size() <= 32))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOrder(data) {
+      return data.keys().hasAll([
+          'orderCode', 'customerId', 'driverId', 'serviceType', 'status',
+          'pickupName', 'pickupPhone', 'pickupAddress', 'pickupDistrict',
+          'dropoffName', 'dropoffPhone', 'dropoffAddress', 'dropoffDistrict',
+          'distanceKm', 'etaMinutes', 'weightGrams', 'fareVnd', 'paymentMethod',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'orderCode', 'customerId', 'driverId', 'driverName', 'driverPlate',
+          'serviceType', 'status', 'pickupName', 'pickupPhone', 'pickupAddress', 'pickupDistrict',
+          'dropoffName', 'dropoffPhone', 'dropoffAddress', 'dropoffDistrict',
+          'extraStopsCount', 'returnToPickup', 'distanceKm', 'etaMinutes',
+          'packageCategory', 'weightGrams', 'dimensionsCm', 'notes',
+          'hasInsurance', 'requireInvoice', 'codAmountVnd', 'fareVnd', 'paymentMethod',
+          'rating', 'feedbackCategory', 'feedbackComment', 'createdAt', 'updatedAt'
+        ])
+        && data.orderCode is string && data.orderCode.size() >= 4 && data.orderCode.size() <= 24 && data.orderCode.matches('^[a-zA-Z0-9_\\-]+$')
+        && isValidId(data.customerId)
+        && data.driverId is string && data.driverId.size() <= 128
+        && (!('driverName' in data) || (data.driverName is string && data.driverName.size() <= 120))
+        && (!('driverPlate' in data) || (data.driverPlate is string && data.driverPlate.size() <= 24))
+        && data.serviceType in ['logbike', 'logtruck', 'logexpress', 'economy']
+        && data.status in ['searching', 'matched', 'arrived_pickup', 'picked_up', 'delivering', 'completed', 'cancelled']
+        && data.pickupName is string && data.pickupName.size() >= 1 && data.pickupName.size() <= 120
+        && data.pickupPhone is string && data.pickupPhone.size() >= 6 && data.pickupPhone.size() <= 20
+        && data.pickupAddress is string && data.pickupAddress.size() >= 3 && data.pickupAddress.size() <= 240
+        && data.pickupDistrict is string && data.pickupDistrict.size() >= 2 && data.pickupDistrict.size() <= 80
+        && data.dropoffName is string && data.dropoffName.size() >= 1 && data.dropoffName.size() <= 120
+        && data.dropoffPhone is string && data.dropoffPhone.size() >= 6 && data.dropoffPhone.size() <= 20
+        && data.dropoffAddress is string && data.dropoffAddress.size() >= 3 && data.dropoffAddress.size() <= 240
+        && data.dropoffDistrict is string && data.dropoffDistrict.size() >= 2 && data.dropoffDistrict.size() <= 80
+        && (!('extraStopsCount' in data) || (data.extraStopsCount is number && data.extraStopsCount >= 0 && data.extraStopsCount <= 10))
+        && (!('returnToPickup' in data) || data.returnToPickup is bool)
+        && data.distanceKm is number && data.distanceKm >= 0.1 && data.distanceKm <= 2500
+        && data.etaMinutes is number && data.etaMinutes >= 1 && data.etaMinutes <= 10000
+        && (!('packageCategory' in data) || (data.packageCategory is string && data.packageCategory.size() <= 80))
+        && data.weightGrams is number && data.weightGrams >= 100 && data.weightGrams <= 30000000
+        && (!('dimensionsCm' in data) || (data.dimensionsCm is string && data.dimensionsCm.size() <= 40))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 300))
+        && (!('hasInsurance' in data) || data.hasInsurance is bool)
+        && (!('requireInvoice' in data) || data.requireInvoice is bool)
+        && (!('codAmountVnd' in data) || (data.codAmountVnd is number && data.codAmountVnd >= 0 && data.codAmountVnd <= 50000000))
+        && data.fareVnd is number && data.fareVnd >= 5000 && data.fareVnd <= 500000000
+        && data.paymentMethod in ['cash_sender', 'cash_receiver', 'bank_transfer', 'ewallet', 'b2b_debt']
+        && (!('rating' in data) || (data.rating is number && data.rating >= 1 && data.rating <= 5))
+        && (!('feedbackCategory' in data) || (data.feedbackCategory is string && data.feedbackCategory.size() <= 60))
+        && (!('feedbackComment' in data) || (data.feedbackComment is string && data.feedbackComment.size() <= 300))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDispatchPoolItem(data) {
+      return data.keys().hasAll([
+          'orderCode', 'customerId', 'driverId', 'serviceType', 'status',
+          'pickupDistrict', 'dropoffDistrict', 'distanceKm', 'weightGrams',
+          'fareVnd', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'orderCode', 'customerId', 'driverId', 'serviceType', 'status',
+          'pickupDistrict', 'dropoffDistrict', 'distanceKm', 'weightGrams',
+          'fareVnd', 'codAmountVnd', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && data.orderCode is string && data.orderCode.size() >= 4 && data.orderCode.size() <= 24 && data.orderCode.matches('^[a-zA-Z0-9_\\-]+$')
+        && isValidId(data.customerId)
+        && data.driverId is string && data.driverId.size() <= 128
+        && data.serviceType in ['logbike', 'logtruck', 'logexpress', 'economy']
+        && data.status in ['searching', 'matched', 'completed', 'cancelled']
+        && data.pickupDistrict is string && data.pickupDistrict.size() >= 2 && data.pickupDistrict.size() <= 80
+        && data.dropoffDistrict is string && data.dropoffDistrict.size() >= 2 && data.dropoffDistrict.size() <= 80
+        && data.distanceKm is number && data.distanceKm >= 0.1 && data.distanceKm <= 2500
+        && data.weightGrams is number && data.weightGrams >= 100 && data.weightGrams <= 30000000
+        && data.fareVnd is number && data.fareVnd >= 5000 && data.fareVnd <= 500000000
+        && (!('codAmountVnd' in data) || (data.codAmountVnd is number && data.codAmountVnd >= 0 && data.codAmountVnd <= 50000000))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 300))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStation(data) {
+      return data.keys().hasAll([
+          'ownerId', 'name', 'tier', 'district', 'address',
+          'score', 'status', 'dailyOrders', 'isSharedSpace', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'name', 'tier', 'district', 'address',
+          'score', 'status', 'dailyOrders', 'isSharedSpace', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 140
+        && data.tier in ['tiep_nhan', 'kinh_doanh', 'trung_chuyen']
+        && data.district is string && data.district.size() >= 2 && data.district.size() <= 80
+        && data.address is string && data.address.size() >= 4 && data.address.size() <= 200
+        && data.score is number && data.score >= 0 && data.score <= 100
+        && data.status in ['pending', 'trial', 'active']
+        && data.dailyOrders is number && data.dailyOrders >= 0 && data.dailyOrders <= 10000
+        && data.isSharedSpace is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLead(data) {
+      return data.keys().hasAll([
+          'ownerId', 'businessName', 'industry', 'district', 'channel',
+          'stage', 'estimatedDailyOrders', 'consentGiven', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'businessName', 'industry', 'district', 'channel',
+          'stage', 'estimatedDailyOrders', 'consentGiven', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.businessName is string && data.businessName.size() >= 2 && data.businessName.size() <= 140
+        && data.industry is string && data.industry.size() >= 2 && data.industry.size() <= 80
+        && data.district is string && data.district.size() >= 2 && data.district.size() <= 80
+        && data.channel in ['Gọi điện', 'Zalo', 'Facebook', 'Giới thiệu', 'Website']
+        && data.stage in ['moi_tim_hieu', 'da_trao_doi', 'dung_thu', 'dang_su_dung', 'tam_ngung']
+        && data.estimatedDailyOrders is number && data.estimatedDailyOrders >= 0 && data.estimatedDailyOrders <= 5000
+        && data.consentGiven is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidIncident(data) {
+      return data.keys().hasAll([
+          'customerId', 'orderCode', 'category', 'description', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'customerId', 'orderCode', 'category', 'description', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.customerId)
+        && data.orderCode is string && data.orderCode.size() >= 4 && data.orderCode.size() <= 24 && data.orderCode.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.category in ['that_lac', 'hu_hong', 'sai_phi', 'tranh_chap_cod', 'thai_do_tai_xe']
+        && data.description is string && data.description.size() >= 5 && data.description.size() <= 500
+        && data.status in ['received', 'verifying', 'resolved']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+    match /admins/{adminId} {
+      allow get: if isSignedIn() && isValidId(adminId) && (isOwner(adminId) || isAdmin());
+      allow list: if false;
+      allow write: if false;
+    }
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerified() && isValidId(userId) && isOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == userId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'role', 'companyName', 'taxCode', 'updatedAt']))
+        );
+      allow delete: if false;
+    }
+
+    match /orders/{orderId} {
+      allow get: if isSignedIn() && isValidId(orderId)
+        && (existing().customerId == request.auth.uid || existing().driverId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn()
+        && (resource.data.customerId == request.auth.uid || resource.data.driverId == request.auth.uid || isAdmin());
+      allow create: if isVerified() && isValidId(orderId)
+        && isValidOrder(incoming())
+        && incoming().customerId == request.auth.uid
+        && incoming().driverId == ''
+        && incoming().status == 'searching'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(orderId)
+        && isValidOrder(incoming())
+        && incoming().customerId == existing().customerId
+        && incoming().orderCode == existing().orderCode
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            existing().status == 'searching'
+            && existing().driverId == ''
+            && incoming().driverId == request.auth.uid
+            && incoming().status == 'matched'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['driverId', 'driverName', 'driverPlate', 'status', 'updatedAt'])
+          ) ||
+          (
+            existing().driverId == request.auth.uid
+            && existing().status in ['matched', 'arrived_pickup', 'picked_up', 'delivering']
+            && incoming().status in ['arrived_pickup', 'picked_up', 'delivering', 'completed']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          ) ||
+          (
+            existing().customerId == request.auth.uid
+            && existing().status in ['searching', 'matched', 'arrived_pickup']
+            && incoming().status == 'cancelled'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          ) ||
+          (
+            existing().customerId == request.auth.uid
+            && existing().status == 'completed'
+            && !('rating' in existing())
+            && incoming().diff(existing()).affectedKeys().hasOnly(['rating', 'feedbackCategory', 'feedbackComment', 'updatedAt'])
+          )
+        );
+      allow delete: if false;
+    }
+
+    match /dispatch_pool/{orderId} {
+      allow get: if isSignedIn() && isValidId(orderId);
+      allow list: if isSignedIn()
+        && (resource.data.status == 'searching' || resource.data.customerId == request.auth.uid || resource.data.driverId == request.auth.uid || isAdmin());
+      allow create: if isVerified() && isValidId(orderId)
+        && isValidDispatchPoolItem(incoming())
+        && incoming().customerId == request.auth.uid
+        && incoming().driverId == ''
+        && incoming().status == 'searching'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/orders/$(orderId));
+      allow update: if isVerified() && isValidId(orderId)
+        && isValidDispatchPoolItem(incoming())
+        && incoming().customerId == existing().customerId
+        && incoming().orderCode == existing().orderCode
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            existing().status == 'searching'
+            && existing().driverId == ''
+            && incoming().driverId == request.auth.uid
+            && incoming().status == 'matched'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['driverId', 'status', 'updatedAt'])
+          ) ||
+          (
+            existing().driverId == request.auth.uid
+            && existing().status == 'matched'
+            && incoming().status == 'completed'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          ) ||
+          (
+            existing().customerId == request.auth.uid
+            && existing().status in ['searching', 'matched']
+            && incoming().status == 'cancelled'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        );
+      allow delete: if false;
+    }
+
+    match /stations/{stationId} {
+      allow get: if isSignedIn() && isValidId(stationId)
+        && (existing().ownerId == request.auth.uid || existing().status == 'active' || isAdmin());
+      allow list: if isSignedIn()
+        && (resource.data.ownerId == request.auth.uid || resource.data.status == 'active' || isAdmin());
+      allow create: if isVerified() && isValidId(stationId)
+        && isValidStation(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().status in ['pending', 'trial']
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(stationId)
+        && isValidStation(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            existing().ownerId == request.auth.uid
+            && incoming().status == existing().status
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'tier', 'district', 'address', 'score', 'dailyOrders', 'isSharedSpace', 'updatedAt'])
+          )
+        );
+      allow delete: if false;
+    }
+
+    match /leads/{leadId} {
+      allow get: if isSignedIn() && isValidId(leadId) && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerified() && isValidId(leadId)
+        && isValidLead(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(leadId)
+        && isValidLead(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (existing().ownerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['businessName', 'industry', 'district', 'channel', 'stage', 'estimatedDailyOrders', 'consentGiven', 'updatedAt']))
+        );
+      allow delete: if false;
+    }
+
+    match /incidents/{incidentId} {
+      allow get: if isSignedIn() && isValidId(incidentId) && (existing().customerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.customerId == request.auth.uid || isAdmin());
+      allow create: if isVerified() && isValidId(incidentId)
+        && isValidIncident(incoming())
+        && incoming().customerId == request.auth.uid
+        && incoming().status == 'received'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(incidentId)
+        && isValidIncident(incoming())
+        && incoming().customerId == existing().customerId
+        && incoming().orderCode == existing().orderCode
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow delete: if false;
+    }
+  }
+}
