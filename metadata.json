@@ -1,0 +1,6 @@
+{
+  "name": "Logship — Nền tảng Giao nhận & Điều phối Vận tải Đa phương thức",
+  "description": "Hệ sinh thái giao nhận và đặt xe công nghệ Logship (Logbike, LogTruck, LogExpress) tích hợp điều phối tài xế theo thời gian thực, vận hành trạm đối tác, đối soát COD và quản trị khách hàng B2B.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
